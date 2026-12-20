@@ -21,6 +21,8 @@ public class DP12Mod(CustomItemService customItems, TemplateTable templates, Tra
     const string FullName = "Standard Manufacturing DP-12 Flush Mount Choke (Full .700)";
     const string DoorName = "Standard Manufacturing DP-12 Doorbuster Tactical Choke Pair";
     const int Price = 75000;
+    const string Peacekeeper = "5935c25fb3acc3127c3d8cd9";
+    const string Dollars = "5696686a4bdc2da3298b456a";
 
     static string Key(int n) => $"6d1212000000000000{n:D6}";
 
@@ -221,8 +223,9 @@ public class DP12Mod(CustomItemService customItems, TemplateTable templates, Tra
         slots.Add(Socket(Root, slideSlot, 311, Host, "mod_handguard", 110, 111, 112, 113, 510, 511, 512, 513));
         slots.Add(Mount(Root, 4));
         slots.Add(Mount(Root, 5));
-        shop.Items.Add(new Item { Id = Key(13), Template = Key(100), ParentId = Offer, SlotId = tubeSlot });
-        shop.Items.Add(new Item { Id = Key(14), Template = Key(110), ParentId = Offer, SlotId = slideSlot });
+        var guns = traders.GetTrader(Peacekeeper)!.Assort;
+        guns.Items.Add(new Item { Id = Key(13), Template = Key(100), ParentId = Offer, SlotId = tubeSlot });
+        guns.Items.Add(new Item { Id = Key(14), Template = Key(110), ParentId = Offer, SlotId = slideSlot });
     }
 
     Slot Rail(string name, string source, int index)
@@ -293,7 +296,11 @@ public class DP12Mod(CustomItemService customItems, TemplateTable templates, Tra
         stack.Parent = Feed;
         stack.MaxCount = 14;
         var shop = traders.GetTrader("54cb50c76803fa8b248b4571")!.Assort;
-        shop.Items.Add(new Item
+        var guns = traders.GetTrader(Peacekeeper)!.Assort;
+        var rate = templates.Handbook.Items.First(entry => entry.Id == Dollars).Price;
+        if (rate is not > 0) throw new InvalidOperationException("Invalid USD handbook rate");
+        var usdPrice = Math.Round(Price / rate.Value, MidpointRounding.AwayFromZero);
+        guns.Items.Add(new Item
         {
             Id = Offer,
             Template = Root,
@@ -301,15 +308,15 @@ public class DP12Mod(CustomItemService customItems, TemplateTable templates, Tra
             SlotId = "hideout",
             Upd = new() { FireMode = new() { FireMode = "semiauto" }, UnlimitedCount = true, StackObjectsCount = 999999 }
         });
-        shop.Items.Add(new Item
+        guns.Items.Add(new Item
         {
             Id = "6d1212000000000000000012",
             Template = Feed,
             ParentId = Offer,
             SlotId = "mod_magazine"
         });
-        shop.BarterScheme[Offer] = [[new() { Template = "5449016a4bdc2d6f028b456f", Count = Price }]];
-        shop.LoyalLevelItems[Offer] = 1;
+        guns.BarterScheme[Offer] = [[new() { Template = Dollars, Count = usdPrice }]];
+        guns.LoyalLevelItems[Offer] = 1;
         void AddPair(string id, string offer, string file, string title, string label,
             string zh, string ja, int price, double weight, int accuracy, int recoil, int ergo)
         {
@@ -367,18 +374,18 @@ public class DP12Mod(CustomItemService customItems, TemplateTable templates, Tra
         tan.Chambers = [.. props.Chambers!.Select((slot, i) => slot with { Id = Key(920 + i), Parent = Fde })];
         foreach (var primarySlot in primary)
             foreach (var rule in primarySlot.Properties!.Filters!) rule.Filter!.Add(Fde);
-        foreach (var child in shop.Items.Where(i => i.Id == Offer || i.ParentId == Offer).ToArray())
+        foreach (var child in guns.Items.Where(i => i.Id == Offer || i.ParentId == Offer).ToArray())
         {
             var root = child.Id == Offer;
-            shop.Items.Add(child with
+            guns.Items.Add(child with
             {
                 Id = root ? Key(21) : child.SlotId == "mod_magazine" ? Key(22) : child.SlotId == "mod_barrel_000" ? Key(23) : Key(24),
                 ParentId = root ? "hideout" : Key(21),
                 Template = root ? Fde : child.SlotId == "mod_handguard_000" ? Key(510) : child.Template
             });
         }
-        shop.BarterScheme[Key(21)] = [[new() { Template = "5449016a4bdc2d6f028b456f", Count = Price }]];
-        shop.LoyalLevelItems[Key(21)] = 1;
+        guns.BarterScheme[Key(21)] = [[new() { Template = Dollars, Count = usdPrice }]];
+        guns.LoyalLevelItems[Key(21)] = 1;
         int pools = 0;
         foreach (var bot in bots.Types.Values)
         {
@@ -394,9 +401,10 @@ public class DP12Mod(CustomItemService customItems, TemplateTable templates, Tra
             templates.Items[Host].Properties!.Slots!.Count() < 2)
             throw new InvalidOperationException("DP-12 clone isolation failed");
         if (primary.Any(s => !s.Properties!.Filters!.Any(r => r.Filter!.Contains(Root))) ||
-            props.Slots.Count() != 9 || shop.Items.Count(i => i.ParentId == Offer) != 3)
+            props.Slots.Count() != 9 || guns.Items.Count(i => i.ParentId == Offer) != 3 ||
+            guns.Items.Count(i => i.ParentId == Key(21)) != 3)
             throw new InvalidOperationException("DP12 control setup failed");
-        logger.Success($"[Hawks DP12] Registered {Root}, V2 hardware, {stack.MaxCount} + 2, Prapor LL1, {Price} RUB, bot pools {pools}");
+        logger.Success($"[Hawks DP12] Registered {Root}, V2 hardware, {stack.MaxCount} + 2, Peacekeeper LL1, {usdPrice} USD, bot pools {pools}");
         return Task.CompletedTask;
     }
 

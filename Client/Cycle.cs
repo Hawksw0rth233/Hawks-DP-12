@@ -12,7 +12,7 @@ using Shot = EFT.Player.FirearmController.FireOperationBase.SingleShotData;
 
 namespace Hawks.DP12
 {
-    [BepInPlugin("team.aminus.dp12.cycle", "Hawks DP12 cycle", "0.1.0")]
+    [BepInPlugin("team.aminus.dp12.cycle", "Hawks DP12 cycle", "0.1.1")]
     public sealed partial class Cycle : BaseUnityPlugin
     {
         const string Id = "6d1212000000000000000001";
@@ -22,7 +22,7 @@ namespace Hawks.DP12
         const float Pattern = 0.554f;
         static float PelletCone(float accuracyDelta) => Math.Max(0.01f, Pattern * (1f + accuracyDelta));
         static bool loggedPattern;
-        sealed class Phase { public int Barrel; public bool Pump; }
+        sealed class Phase { public int Barrel; public bool Pump, Fed, Ejected; }
         static readonly ConditionalWeakTable<FC.FireOperation, Phase> Shots = new();
         void Awake()
         {
@@ -104,8 +104,9 @@ namespace Hawks.DP12
             {
                 var op = __instance;
                 Reloads.Remove(op);
-                if (!Match(op.Weapon) || op.Weapon.MalfState.State != Weapon.EMalfunctionState.None ||
-                    op.Weapon.ChamberAmmoCount != 0) return true;
+                if (!Match(op.Weapon) || op.Weapon.MalfState.State != Weapon.EMalfunctionState.None) return true;
+                Track(op);
+                if (op.Weapon.ChamberAmmoCount != 0) return true;
                 Reloads.Add(op, new TubePhase());
                 op.FirearmsAnimator.SetAmmoInChamber(0);
                 op.FirearmsAnimator.SetAmmoOnMag(op._magazine.Count);
@@ -228,6 +229,7 @@ namespace Hawks.DP12
                 var phase = Shots.GetValue(op, _ => new Phase());
                 phase.Barrel = w.Chambers[0].ContainedItem is Ammo first && !first.IsUsed ? 0 : 1;
                 phase.Pump = w.ChamberAmmoCount == 1;
+                phase.Fed = phase.Ejected = false;
                 op.Controller.CurrentChamberIndex = phase.Barrel;
                 if (malfState != Weapon.EMalfunctionState.None && phase.Barrel == 0) return true;
                 var slot = w.Chambers[phase.Barrel];
@@ -259,8 +261,9 @@ namespace Hawks.DP12
                 // Release at the actual DP-12 event, independent of the donor RPM.
                 __instance._canQueueSecondShot = !phase.Pump;
                 __instance._singleFireCooldownTime = 0f;
+                Track(__instance);
                 var a = __instance.FirearmsAnimator;
-                a.Animator.Play(phase.Pump ? a.FullFireStateName : a.FullSemiFireStateName, 1, 0.2f);
+                a.Animator.Play(phase.Pump ? a.FullFireStateName : a.FullSemiFireStateName, 1, 0f);
                 return false;
             }
         }
@@ -303,12 +306,6 @@ namespace Hawks.DP12
                     op.Player.InventoryController.ExamineMalfunction(op.Weapon, true);
                     op.SwitchToMalfunction();
                 }
-                else if (!phase.Pump && op.Weapon.ChamberAmmoCount == 1)
-                {
-                    // Release through the stock Update -> ExitOperation path, after
-                    // MakeShot has run. A second trigger press is still required.
-                    op._readyToExit = true;
-                }
                 if (op.Controller.CanShowFastWeaponSwitchAbilityNotification())
                     op.Player.InventoryController.ProcessFastWeaponSwitchAvailability();
                 return false;
@@ -330,7 +327,11 @@ namespace Hawks.DP12
             static bool Prefix(FC.FireOperation __instance)
             {
                 if (!Match(__instance.Weapon) || !Shots.TryGetValue(__instance, out var phase)) return true;
-                if (phase.Pump) __instance.Firearms.StartSpawnAllShells(__instance.Player.Velocity * .66f);
+                if (phase.Pump && __instance._isShotFired && !phase.Ejected)
+                {
+                    phase.Ejected = true;
+                    __instance.Firearms.StartSpawnAllShells(__instance.Player.Velocity * .66f);
+                }
                 return false;
             }
         }
@@ -343,7 +344,9 @@ namespace Hawks.DP12
                 var w = op.Weapon;
                 if (!Match(w) || w.MalfState.State != Weapon.EMalfunctionState.None ||
                     !Shots.TryGetValue(op, out var phase)) return true;
-                if (!phase.Pump || !op._isShotFired || w.ChamberAmmoCount != 0) return false;
+                if (!phase.Pump || phase.Fed || !op._isShotFired || w.ChamberAmmoCount != 0) return false;
+                phase.Fed = true;
+                if (!phase.Ejected) op.OnShellEjectEvent();
                 var left = Feed(w, op.Player, 0);
                 if (left != null)
                 {
@@ -352,7 +355,6 @@ namespace Hawks.DP12
                     // FIRE: feed at pump home (frame 13/20). Accept a fresh
                     // click until stock Update exits, never synthesize a press.
                     op._canQueueSecondShot = true;
-                    op._readyToExit = true;
                 }
                 op._singleShotData.AmmoWillBeLoadedToChamber = left;
                 op._singleShotData.AmmoCountInChamberAfterShot = w.ChamberAmmoCount;
